@@ -124,11 +124,15 @@ export async function removeRunnerComponents(): Promise<void> {
             ],
             getExecOptions('remove-java-alternatives', verbose)
           )
-          .then(() => {
+          .then(() => getInstalledPackages(purgePackages))
+          .then(installed => {
+            if (installed.length === 0) {
+              return
+            }
             // apt's 3.0 solver times out on Ubuntu 26.04 runner package sets.
             return exec.getExecOutput(
               'sudo',
-              ['apt', '-o', 'APT::Solver=internal', 'purge', ...purgePackages],
+              ['apt', '-o', 'APT::Solver=internal', 'purge', ...installed],
               getExecOptions('apt-purge-packages', verbose)
             )
           })
@@ -167,6 +171,25 @@ export async function removeRunnerComponents(): Promise<void> {
       `Reclaimed runner disk space: ${((availableDiskSizeAfterCleanup - availableDiskSizeBeforeCleanup) / 1024 / 1024).toFixed(2)}G`
     )
   })
+}
+
+// apt fails on names it doesn't know, and runner images differ in what they ship.
+export async function getInstalledPackages(
+  patterns: string[]
+): Promise<string[]> {
+  const {stdout} = await exec.getExecOutput(
+    'dpkg-query',
+    ['-W', '-f=${db:Status-Abbrev}${Package}\\n', ...patterns],
+    {silent: true, ignoreReturnCode: true}
+  )
+  return [
+    ...new Set(
+      stdout
+        .split('\n')
+        .filter(line => line.startsWith('ii'))
+        .map(line => line.slice(3).trim())
+    )
+  ]
 }
 
 const logPrefixColorTheme: Record<string, (s: string) => string> = {
