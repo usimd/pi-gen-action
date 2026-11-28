@@ -127,7 +127,7 @@ jobs:
 
   integration-test-arm:
     name: integration-test (ubuntu-24.04-arm)
-    runs-on: ubuntu-24.04-arm
+    runs-on: ubuntu-26.04-arm
     env:
       PI_GEN_VERSION: arm64
       TARGET_ARCHITECTURE: arm64
@@ -136,7 +136,7 @@ jobs:
 
   integration-test-armhf:
     name: integration-test (ubuntu-24.04, armhf)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       PI_GEN_VERSION: master
       TARGET_ARCHITECTURE: armhf
