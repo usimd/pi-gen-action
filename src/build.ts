@@ -2,6 +2,7 @@ import * as core from '@actions/core'
 import {ExecOutput} from '@actions/exec'
 import {PiGen} from './pi-gen.js'
 import {PiGenConfig} from './pi-gen-config.js'
+import {removeBuilder, setupBuilder} from './docker-builder.js'
 
 export async function build(
   piGenDir: string,
@@ -9,6 +10,7 @@ export async function build(
   workDirMount?: string
 ): Promise<void> {
   let execOutput: ExecOutput | undefined
+  let builder: string | undefined
   try {
     core.startGroup('Running pi-gen build')
 
@@ -20,7 +22,8 @@ export async function build(
       throw new Error('No image exports are configured, check your config.')
     }
 
-    execOutput = await piGen.build(verbose)
+    builder = await setupBuilder()
+    execOutput = await piGen.build(verbose, builder)
 
     if (execOutput.exitCode != 0) {
       throw new Error(
@@ -37,6 +40,9 @@ export async function build(
         .join('\n')}`
     )
   } finally {
+    if (builder) {
+      await removeBuilder()
+    }
     core.endGroup()
   }
 }
