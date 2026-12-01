@@ -35,14 +35,15 @@ jobs:
         id: version
         env:
           INPUT_VERSION: ${{ inputs.version }}
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
           current="v$(jq -r .version package.json)"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             version="$INPUT_VERSION"
             [[ "$version" =~ ^${current//./\\.}(-rc\.[0-9]+)?$ ]] || { echo "::error::$version doesn't match package.json ($current)"; exit 1; }
           else
-            previous="v$(git show HEAD^:package.json | jq -r .version)"
-            [[ "$current" != "$previous" ]] || { echo "Version unchanged ($current), nothing to release"; exit 0; }
+            before="v$(git show "$BEFORE_SHA:package.json" | jq -r .version)"
+            [[ "$current" != "$before" ]] || { echo "Version unchanged ($current), nothing to release"; exit 0; }
             version="$current"
           fi
           if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
@@ -141,6 +142,9 @@ jobs:
           export GIT_DIR="$PWD/.git" GIT_INDEX_FILE="$RUNNER_TEMP/release.index"
           git -C "$RUNNER_TEMP/release" --work-tree=. add -Af .
           tree=$(git write-tree)
+          # Deterministic SHA so re-running this job re-pushes the same tag instead of being rejected
+          GIT_AUTHOR_DATE=$(git log -1 --format=%cI "$GITHUB_SHA")
+          export GIT_AUTHOR_DATE GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
           commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
             commit-tree "$tree" -p "$GITHUB_SHA" -m "Release $VERSION")
           echo "sha=$commit" >> "$GITHUB_OUTPUT"
