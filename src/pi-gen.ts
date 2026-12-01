@@ -53,7 +53,7 @@ export class PiGen {
     return false
   }
 
-  async build(verbose = false): Promise<exec.ExecOutput> {
+  async build(verbose = false, builder?: string): Promise<exec.ExecOutput> {
     // By default, we'll pass all user stages as mounts to the Docker run and we'll configure
     // apt to not report progress (which can become excessive).
     let dockerOpts = `${this.getStagesAsDockerMounts()} -e DEBIAN_FRONTEND=noninteractive`
@@ -80,7 +80,8 @@ export class PiGen {
         env: {
           ...process.env,
           PIGEN_DOCKER_OPTS: dockerOpts,
-          DEBIAN_FRONTEND: 'noninteractive'
+          DEBIAN_FRONTEND: 'noninteractive',
+          ...(builder && {BUILDX_BUILDER: builder})
         },
         listeners: {
           stdline: (line: string) => this.logOutput(line, verbose, 'info'),

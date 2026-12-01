@@ -3,6 +3,7 @@ import * as exec from '@actions/exec'
 import {DEFAULT_CONFIG} from '../src/pi-gen-config.js'
 import * as actions from '../src/actions.js'
 import {removeContainer} from '../src/remove-container.js'
+import {removeBuilder} from '../src/docker-builder.js'
 import {build} from '../src/build.js'
 import {removeRunnerComponents} from '../src/increase-runner-disk-size.js'
 import {WorkDirCache} from '../src/work-dir-cache.js'
@@ -20,6 +21,7 @@ vi.mock('../src/install-dependencies.js')
 vi.mock('../src/build.js')
 vi.mock('../src/clone-pigen.js')
 vi.mock('../src/remove-container.js')
+vi.mock('../src/docker-builder.js')
 vi.mock('../src/increase-runner-disk-size.js')
 vi.mock('../src/work-dir-cache.js')
 vi.mock('../src/cache-key.js', () => ({
@@ -160,11 +162,12 @@ describe('Actions', () => {
 
   describe('cleanup', () => {
     it.each(['', 'true'])(
-      'tries to remove container only if build has started = %s',
+      'tries to remove container and builder only if build has started = %s',
       async buildStarted => {
         vi.spyOn(core, 'getState').mockReturnValueOnce(buildStarted)
         await actions.cleanup()
         expect(removeContainer).toHaveBeenCalledTimes(buildStarted ? 1 : 0)
+        expect(removeBuilder).toHaveBeenCalledTimes(buildStarted ? 1 : 0)
       }
     )
   })

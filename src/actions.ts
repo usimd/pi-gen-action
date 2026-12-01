@@ -5,6 +5,7 @@ import {installHostDependencies} from './install-dependencies.js'
 import {build} from './build.js'
 import {clonePigen} from './clone-pigen.js'
 import {removeContainer} from './remove-container.js'
+import {removeBuilder} from './docker-builder.js'
 import {removeRunnerComponents} from './increase-runner-disk-size.js'
 import {WorkDirCache} from './work-dir-cache.js'
 import {generateCacheKey} from './cache-key.js'
@@ -83,6 +84,7 @@ export async function piGen(): Promise<void> {
 export async function cleanup(): Promise<void> {
   try {
     if (core.getState(piGenBuildStartedState)) {
+      await removeBuilder()
       await removeContainer('pigen_work')
     } else {
       core.info('No build started, nothing to clean')

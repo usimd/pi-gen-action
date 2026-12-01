@@ -4,8 +4,10 @@ import {build} from '../src/build.js'
 import {PiGen} from '../src/pi-gen.js'
 import {mock} from 'vitest-mock-extended'
 import {DEFAULT_CONFIG} from '../src/pi-gen-config.js'
+import {removeBuilder, setupBuilder} from '../src/docker-builder.js'
 
 vi.mock('@actions/exec')
+vi.mock('../src/docker-builder.js')
 vi.mock('@actions/core', () => ({
   getBooleanInput: vi.fn().mockReturnValue(true),
   startGroup: vi.fn(),
@@ -57,4 +59,26 @@ describe('Run pi-gen build', () => {
     expect(core.setOutput).toHaveBeenCalledTimes(1)
     expect(core.setOutput).toHaveBeenCalledWith('image-path', imagePath)
   })
+
+  it.each([
+    ['pi-gen-action', 1],
+    [undefined, 0]
+  ])(
+    'passes builder %s to pi-gen and removes it afterwards',
+    async (builder, removals) => {
+      vi.mocked(setupBuilder).mockResolvedValueOnce(builder)
+      const piGenMock = mock<PiGen>()
+      piGenMock.hasExportsConfigured.mockResolvedValueOnce(true)
+      piGenMock.build.mockResolvedValue({
+        exitCode: 1,
+        stderr: ''
+      } as exec.ExecOutput)
+      vi.spyOn(PiGen, 'getInstance').mockResolvedValue(piGenMock)
+
+      await expect(build('pi-gen', DEFAULT_CONFIG)).rejects.toThrow()
+
+      expect(piGenMock.build).toHaveBeenCalledWith(true, builder)
+      expect(removeBuilder).toHaveBeenCalledTimes(removals)
+    }
+  )
 })

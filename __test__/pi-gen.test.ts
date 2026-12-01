@@ -130,6 +130,23 @@ describe('PiGen', () => {
     )
   })
 
+  it.each([
+    ['pi-gen-action', {BUILDX_BUILDER: 'pi-gen-action'}],
+    [undefined, {}]
+  ])('passes builder %s to build-docker.sh', async (builder, expected) => {
+    mockPiGenDependencies()
+    vi.spyOn(fs, 'realpathSync').mockReturnValue('/pi-gen')
+
+    const piGen = await PiGen.getInstance('pi-gen', {
+      stageList: ['/pi-gen/stage0'],
+      dockerOpts: ''
+    } as PiGenConfig)
+    await piGen.build(false, builder)
+
+    const env = vi.mocked(exec.getExecOutput).mock.lastCall?.[2]?.env
+    expect(env?.BUILDX_BUILDER).toEqual(expected.BUILDX_BUILDER)
+  })
+
   it('mounts cached work directory when workDirMount is set', async () => {
     const piGenDir = 'pi-gen'
     mockPiGenDependencies()
