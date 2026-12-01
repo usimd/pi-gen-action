@@ -1,24 +1,165 @@
-name: Create GH release on version change
+name: Release
 on:
-  push: 
-    branches: 
+  push:
+    branches:
       - main
+    paths:
+      - package.json
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version to release, matching package.json (e.g. v2.1.0 or v2.1.0-rc.1)
+        required: true
+        type: string
+
+concurrency:
+  group: release
+
+permissions:
+  contents: read
 
 jobs:
-  release:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      previous: ${{ steps.version.outputs.previous }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Determine version
+        id: version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          current="v$(jq -r .version package.json)"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            version="$INPUT_VERSION"
+            [[ "$version" =~ ^${current//./\\.}(-rc\.[0-9]+)?$ ]] || { echo "::error::$version doesn't match package.json ($current)"; exit 1; }
+          else
+            before="v$(git show "$BEFORE_SHA:package.json" | jq -r .version)"
+            [[ "$current" != "$before" ]] || { echo "Version unchanged ($current), nothing to release"; exit 0; }
+            version="$current"
+          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/$version" >/dev/null; then
+            echo "::error::Tag $version already exists"; exit 1
+          fi
+          # GitHub picks the notes base by date; compare stable to previous stable, rc to any previous tag
+          pattern='^v[0-9]+\.[0-9]+\.[0-9]+$'
+          [[ "$version" == *-* ]] && pattern='^v[0-9]+\.[0-9]+\.[0-9]+(-rc\.[0-9]+)?$'
+          git tag "$version"
+          previous=$(git -c versionsort.suffix=-rc tag -l --sort=v:refname | grep -E "$pattern" | grep -B1 -x "$version" | grep -vx "$version" || true)
+          {
+            echo "version=$version"
+            echo "previous=$previous"
+            echo "prerelease=$([[ "$version" == *-* ]] && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
+
+  draft:
+    needs: prepare
+    if: needs.prepare.outputs.version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PREVIOUS: ${{ needs.prepare.outputs.previous }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Create draft release for editing notes
+        run: |
+          if [[ "$(gh release view "$VERSION" --json isDraft --jq .isDraft 2>/dev/null)" == true ]]; then
+            echo "Keeping existing draft"
+          else
+            args=(--draft --target "$GITHUB_SHA" --title "$VERSION" --generate-notes)
+            [[ -n "$PREVIOUS" ]] && args+=(--notes-start-tag "$PREVIOUS")
+            [[ "$PRERELEASE" == true ]] && args+=(--prerelease)
+            gh release create "$VERSION" "${args[@]}"
+          fi
+          url=$(gh release view "$VERSION" --json url --jq .url)
+          echo "Edit release notes before approving: $url" >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.version
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-
-      - name: Check if package.json version changed
-        uses: EndBug/version-check@v3
-        id: check
-
-      - name: Create release
-        uses: softprops/action-gh-release@v3
-        if: steps.check.outputs.changed == 'true'
         with:
-          tag_name: v${{ steps.check.outputs.version }}
-          generate_release_notes: true
-          prerelease: true
-          draft: false
+          fetch-depth: 0 # Git history is needed by unit tests
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          cache: npm
+
+      - name: Test and package
+        run: npm ci && npm run all && npm run update-locales
+
+      - name: Assemble release tree
+        run: .github/scripts/assemble-release.sh "$RUNNER_TEMP/release"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-tree
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+
+  test:
+    needs: build
+    uses: ./.github/workflows/integration-test.yml
+    with:
+      artifact: release-tree
+
+  publish:
+    needs: [prepare, draft, test]
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-tree
+          path: ${{ runner.temp }}/release
+
+      - name: Commit tested release tree on top of source
+        id: commit
+        run: |
+          export GIT_DIR="$PWD/.git" GIT_INDEX_FILE="$RUNNER_TEMP/release.index"
+          git -C "$RUNNER_TEMP/release" --work-tree=. add -Af .
+          tree=$(git write-tree)
+          # Deterministic SHA so re-running this job re-pushes the same tag instead of being rejected
+          GIT_AUTHOR_DATE=$(git log -1 --format=%cI "$GITHUB_SHA")
+          export GIT_AUTHOR_DATE GIT_COMMITTER_DATE="$GIT_AUTHOR_DATE"
+          commit=$(git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+            commit-tree "$tree" -p "$GITHUB_SHA" -m "Release $VERSION")
+          echo "sha=$commit" >> "$GITHUB_OUTPUT"
+
+      - name: Push tags
+        env:
+          COMMIT: ${{ steps.commit.outputs.sha }}
+        run: |
+          git push origin "$COMMIT:refs/tags/$VERSION"
+          if [[ "$PRERELEASE" == false ]]; then
+            IFS=. read -r major minor _ <<< "$VERSION"
+            git push --force origin "$COMMIT:refs/tags/$major" "$COMMIT:refs/tags/$major.$minor"
+          fi
+
+      - name: Publish draft release
+        run: |
+          flag=$([[ "$PRERELEASE" == true ]] && echo --prerelease || echo --latest)
+          gh release edit "$VERSION" --verify-tag --draft=false "$flag"

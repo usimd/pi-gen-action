@@ -102,3 +102,6 @@ dist/*
 codecov
 codecov.SHA256SUM
 codecov.SHA256SUM.sig
+
+# Packaged action used by integration tests
+.action-under-test/
